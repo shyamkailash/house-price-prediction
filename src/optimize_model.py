@@ -1,12 +1,17 @@
 """
-Phase 5: Model Improvement and Optimization (Stages 1 & 2)
+Phase 5: Model Improvement and Optimization (Stages 1-4)
 ----------------------------------------------------------
 - Stage 1: Loads the featured dataset, reproduces the exact Phase 3/4
   80:20 train-test split (random_state=42), loads the Phase 3 preprocessor
   configuration and Phase 4 baseline metrics, and verifies data integrity.
 - Stage 2: Implements a reusable Pipeline factory that clones the unfitted
   Phase 3 preprocessor for each candidate model and initializes regularized
-  linear models (Ridge, Lasso, ElasticNet) with reproducible parameters.
+  linear models (Ridge, Lasso, ElasticNet).
+- Stage 3: Adds tree-based ensemble models (RandomForestRegressor and
+  ExtraTreesRegressor) to the pipeline factory.
+- Stage 4: Runs 5-fold cross-validation (KFold shuffle=True, random_state=42)
+  on raw X_train and y_train so preprocessing is fit inside each fold,
+  and saves comparison results to reports/phase_5_cv_results.csv.
 """
 
 from pathlib import Path
@@ -16,10 +21,12 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import joblib
+import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, clone
+from sklearn.ensemble import ExtraTreesRegressor, RandomForestRegressor
 from sklearn.linear_model import ElasticNet, Lasso, Ridge
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import KFold, cross_validate, train_test_split
 from sklearn.pipeline import Pipeline
 
 from prepare_data import (
@@ -34,6 +41,7 @@ from prepare_data import (
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PHASE4_METRICS_PATH = PROJECT_ROOT / "reports" / "phase_4_metrics.csv"
+CV_RESULTS_PATH = PROJECT_ROOT / "reports" / "phase_5_cv_results.csv"
 
 
 def load_phase4_baseline(metrics_path: Path = PHASE4_METRICS_PATH) -> pd.DataFrame:
@@ -72,7 +80,6 @@ def prepare_optimization_data(
         raise FileNotFoundError(f"Preprocessor not found: {preprocessor_path}")
     fitted_preprocessor = joblib.load(preprocessor_path)
 
-    # Verify compatibility with raw X_train without touching X_test
     X_train_check = fitted_preprocessor.transform(X_train)
     if X_train_check.shape != (2344, 321):
         raise AssertionError(
@@ -107,7 +114,9 @@ def build_model_pipeline(
     )
 
 
-def get_regularized_linear_models(random_state: int = RANDOM_STATE) -> dict[str, BaseEstimator]:
+def get_regularized_linear_models(
+    random_state: int = RANDOM_STATE,
+) -> dict[str, BaseEstimator]:
     """Initialize baseline Ridge, Lasso, and ElasticNet regressors."""
     return {
         "Ridge": Ridge(alpha=1.0, random_state=random_state),
@@ -118,39 +127,126 @@ def get_regularized_linear_models(random_state: int = RANDOM_STATE) -> dict[str,
     }
 
 
-def main() -> None:
-    """Validate Stages 1 and 2."""
-    print("========== STAGE 1: DATASET & BASELINE PREPARATION ==========")
-    data = prepare_optimization_data()
-    baseline_df = load_phase4_baseline()
-
-    print(f"X_train shape: {data['X_train'].shape} | y_train shape: {data['y_train'].shape}")
-    print(f"X_test shape:  {data['X_test'].shape} | y_test shape:  {data['y_test'].shape}")
-    print(
-        f"Preprocessor compatibility verified: "
-        f"{data['X_train_transformed_shape']} ({data['X_train_transformed_type']})"
-    )
-    print("\nPhase 4 Linear Regression baseline metrics:")
-    print(baseline_df.to_string(index=False))
-
-    print("\n========== STAGE 2: REGULARIZED LINEAR REGRESSION MODELS ==========")
-    models = get_regularized_linear_models()
-    pipelines = {
-        name: build_model_pipeline(data["fitted_preprocessor"], estimator)
-        for name, estimator in models.items()
+def get_tree_based_models(
+    random_state: int = RANDOM_STATE,
+) -> dict[str, BaseEstimator]:
+    """Initialize baseline Random Forest and Extra Trees regressors."""
+    return {
+        "RandomForest": RandomForestRegressor(
+            n_estimators=200,
+            max_depth=None,
+            min_samples_split=2,
+            min_samples_leaf=1,
+            random_state=random_state,
+            n_jobs=-1,
+        ),
+        "ExtraTrees": ExtraTreesRegressor(
+            n_estimators=200,
+            max_depth=None,
+            min_samples_split=2,
+            min_samples_leaf=1,
+            random_state=random_state,
+            n_jobs=-1,
+        ),
     }
 
-    for name, pipe in pipelines.items():
-        preproc_step = pipe.named_steps["preprocessor"]
-        is_fitted_clone = hasattr(
-            preproc_step.named_steps["preprocessor"], "transformers_"
-        )
-        print(
-            f"  - {name}: {pipe.named_steps['model']} | "
-            f"cloned preprocessor unfitted={not is_fitted_clone}"
+
+def get_candidate_models(
+    random_state: int = RANDOM_STATE,
+) -> dict[str, BaseEstimator]:
+    """Return all five Phase 5 candidate estimators."""
+    candidates = {}
+    candidates.update(get_regularized_linear_models(random_state=random_state))
+    candidates.update(get_tree_based_models(random_state=random_state))
+    return candidates
+
+
+def run_cross_validation(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    base_preprocessor: Pipeline,
+    candidates: dict[str, BaseEstimator],
+    n_splits: int = 5,
+    random_state: int = RANDOM_STATE,
+    results_path: Path = CV_RESULTS_PATH,
+) -> pd.DataFrame:
+    """
+    Evaluate candidate pipelines using 5-fold CV on raw X_train and y_train
+    so preprocessing is fitted independently inside each fold.
+    """
+    cv = KFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+    scoring = {
+        "mae": "neg_mean_absolute_error",
+        "rmse": "neg_root_mean_squared_error",
+        "r2": "r2",
+    }
+
+    rows = []
+    for name, estimator in candidates.items():
+        pipeline = build_model_pipeline(base_preprocessor, estimator)
+        cv_out = cross_validate(
+            pipeline,
+            X_train,
+            y_train,
+            cv=cv,
+            scoring=scoring,
+            return_train_score=False,
         )
 
-    print("\nStages 1 & 2 validation passed.")
+        mae_scores = -cv_out["test_mae"]
+        rmse_scores = -cv_out["test_rmse"]
+        r2_scores = cv_out["test_r2"]
+
+        if len(mae_scores) != n_splits or len(rmse_scores) != n_splits or len(r2_scores) != n_splits:
+            raise AssertionError(f"Expected {n_splits} folds for {name}.")
+        if (
+            not np.isfinite(mae_scores).all()
+            or not np.isfinite(rmse_scores).all()
+            or not np.isfinite(r2_scores).all()
+        ):
+            raise ValueError(f"Non-finite CV metric detected for {name}.")
+
+        rows.append(
+            {
+                "Model": name,
+                "Folds": n_splits,
+                "MAE_Mean": round(float(np.mean(mae_scores)), 4),
+                "MAE_Std": round(float(np.std(mae_scores)), 4),
+                "RMSE_Mean": round(float(np.mean(rmse_scores)), 4),
+                "RMSE_Std": round(float(np.std(rmse_scores)), 4),
+                "R2_Mean": round(float(np.mean(r2_scores)), 6),
+                "R2_Std": round(float(np.std(r2_scores)), 6),
+            }
+        )
+
+    cv_df = pd.DataFrame(rows).sort_values(by="RMSE_Mean", ascending=True).reset_index(drop=True)
+    results_path.parent.mkdir(parents=True, exist_ok=True)
+    cv_df.to_csv(results_path, index=False)
+    return cv_df
+
+
+def main() -> None:
+    """Validate Stages 1-4."""
+    print("========== STAGE 1: DATASET & BASELINE PREPARATION ==========")
+    data = prepare_optimization_data()
+    print(f"X_train shape: {data['X_train'].shape} | y_train shape: {data['y_train'].shape}")
+    print(f"X_test shape:  {data['X_test'].shape} | y_test shape:  {data['y_test'].shape}")
+
+    print("\n========== STAGES 2 & 3: CANDIDATE MODELS ==========")
+    candidates = get_candidate_models()
+    for name, estimator in candidates.items():
+        pipe = build_model_pipeline(data["fitted_preprocessor"], estimator)
+        print(f"  - {name}: {pipe.named_steps['model']}")
+
+    print("\n========== STAGE 4: 5-FOLD CROSS-VALIDATION (TRAINING SET ONLY) ==========")
+    cv_df = run_cross_validation(
+        data["X_train"],
+        data["y_train"],
+        data["fitted_preprocessor"],
+        candidates,
+    )
+    print(cv_df.to_string(index=False))
+    print(f"\nCV results saved to: {CV_RESULTS_PATH}")
 
 
 if __name__ == "__main__":

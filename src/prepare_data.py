@@ -1,17 +1,24 @@
 """
-Stages 3 & 4: Feature/Target Separation and Missing-Value Strategy
-------------------------------------------------------------------
-Prepares the feature-engineered Ames Housing dataset for modeling:
+Stages 3-6: Feature Separation, Missing-Value Handling, Encoding, and Pipeline
+------------------------------------------------------------------------------
+Prepares the feature-engineered Ames Housing dataset for Linear Regression:
 - Stage 3: Separates predictors (X) and target (y = SalePrice), excluding
   identifier columns (Order, PID) and validating feature counts.
-- Stage 4: Investigates remaining missing values and defines unfitted
-  Scikit-learn SimpleImputer strategies for numerical and categorical features
-  (preventing data leakage before train-test split).
+- Stage 4: Investigates remaining missing values and defines appropriate
+  imputation strategies for numerical and categorical features.
+- Stage 5: Configures Scikit-learn OneHotEncoder with handle_unknown="ignore"
+  and sparse_output=True (compatible with scikit-learn 1.9.1).
+- Stage 6: Combines numerical (median imputation + StandardScaler) and
+  categorical (imputation + OneHotEncoder) transformers into a reusable
+  ColumnTransformer and Pipeline without fitting before train-test split.
 """
 
 from pathlib import Path
 import pandas as pd
+from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -44,8 +51,7 @@ def load_featured_dataset(data_path: Path = FEATURED_DATA_PATH) -> pd.DataFrame:
     """Load the feature-engineered dataset from disk."""
     if not data_path.is_file():
         raise FileNotFoundError(f"Featured dataset not found: {data_path}")
-    df = pd.read_csv(data_path)
-    return df
+    return pd.read_csv(data_path)
 
 
 def separate_features_and_target(
@@ -65,7 +71,6 @@ def separate_features_and_target(
     X = df.drop(columns=columns_to_drop).copy()
     y = df[target_col].copy()
 
-    # Safety assertions
     if target_col in X.columns:
         raise AssertionError(f"Target '{target_col}' must not be present in X.")
     for col in id_cols:
@@ -115,7 +120,6 @@ def investigate_missing_values(X: pd.DataFrame) -> pd.Series:
         missing_garage_yr = X["Garage Yr Blt"].isnull()
         print(f"\nGarage Yr Blt missing count: {int(missing_garage_yr.sum())}")
         if "Garage Type" in X.columns:
-            # Note: pd.read_csv parses 'None' as NaN unless keep_default_na=False
             has_recorded_type = X.loc[missing_garage_yr, "Garage Type"].notnull()
             print(
                 f"  - Without recorded Garage Type (no garage): "
@@ -129,17 +133,58 @@ def investigate_missing_values(X: pd.DataFrame) -> pd.Series:
     return missing_series
 
 
-def create_missing_value_imputers() -> dict[str, SimpleImputer]:
-    """Create unfitted SimpleImputer instances for each feature group."""
-    return {
-        "numerical": SimpleImputer(strategy="median"),
-        "categorical_none": SimpleImputer(strategy="constant", fill_value="None"),
-        "categorical_mode": SimpleImputer(strategy="most_frequent"),
-    }
+def build_preprocessing_pipeline(X: pd.DataFrame) -> Pipeline:
+    """
+    Build an unfitted, reusable Scikit-learn preprocessing pipeline for X.
+
+    - Numerical features: median imputation -> StandardScaler
+    - Absence-as-None categorical features: constant 'None' imputation -> OneHotEncoder
+    - Remaining categorical features: most_frequent imputation -> OneHotEncoder
+    """
+    col_groups = identify_column_groups(X)
+
+    numerical_pipeline = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+        ]
+    )
+
+    categorical_none_pipeline = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="constant", fill_value="None")),
+            (
+                "encoder",
+                OneHotEncoder(handle_unknown="ignore", sparse_output=True),
+            ),
+        ]
+    )
+
+    categorical_mode_pipeline = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="most_frequent")),
+            (
+                "encoder",
+                OneHotEncoder(handle_unknown="ignore", sparse_output=True),
+            ),
+        ]
+    )
+
+    preprocessor = ColumnTransformer(
+        transformers=[
+            ("num", numerical_pipeline, col_groups["numerical"]),
+            ("cat_none", categorical_none_pipeline, col_groups["categorical_none"]),
+            ("cat_mode", categorical_mode_pipeline, col_groups["categorical_mode"]),
+        ],
+        remainder="drop",
+        verbose_feature_names_out=True,
+    )
+
+    return Pipeline(steps=[("preprocessor", preprocessor)])
 
 
 def main() -> None:
-    """Validate Stage 3 (X/y separation) and Stage 4 (missing-value strategy)."""
+    """Validate Stages 3-6 (separation, missing values, encoding, pipeline)."""
     df = load_featured_dataset()
     print(f"Loaded featured dataset: {df.shape[0]} rows, {df.shape[1]} columns")
 
@@ -156,12 +201,12 @@ def main() -> None:
     print(f"  - Mode-imputed categorical: {len(col_groups['categorical_mode'])}")
 
     investigate_missing_values(X)
-    imputers = create_missing_value_imputers()
-    print("\nConfigured unfitted imputers (to be fit only on X_train):")
-    for name, imputer in imputers.items():
-        print(f"  - {name}: {imputer}")
 
-    print("\nStage 3 & 4 validation passed.")
+    pipeline = build_preprocessing_pipeline(X)
+    print("\n========== STAGES 5 & 6: PREPROCESSING PIPELINE ==========")
+    print("Unfitted preprocessing pipeline constructed successfully:")
+    print(pipeline)
+    print("\nStages 3-6 validation passed (pipeline remains unfitted until Stage 7 split).")
 
 
 if __name__ == "__main__":

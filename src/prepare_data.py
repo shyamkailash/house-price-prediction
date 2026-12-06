@@ -1,31 +1,41 @@
 """
-Stages 3-6: Feature Separation, Missing-Value Handling, Encoding, and Pipeline
-------------------------------------------------------------------------------
-Prepares the feature-engineered Ames Housing dataset for Linear Regression:
+Stages 3-7: Data Preparation, Preprocessing Pipeline, and Train-Test Split
+--------------------------------------------------------------------------
+Prepares the feature-engineered Ames Housing dataset for Phase 4 (Linear Regression):
 - Stage 3: Separates predictors (X) and target (y = SalePrice), excluding
-  identifier columns (Order, PID) and validating feature counts.
+  identifier columns (Order, PID).
 - Stage 4: Investigates remaining missing values and defines appropriate
   imputation strategies for numerical and categorical features.
 - Stage 5: Configures Scikit-learn OneHotEncoder with handle_unknown="ignore"
   and sparse_output=True (compatible with scikit-learn 1.9.1).
 - Stage 6: Combines numerical (median imputation + StandardScaler) and
   categorical (imputation + OneHotEncoder) transformers into a reusable
-  ColumnTransformer and Pipeline without fitting before train-test split.
+  ColumnTransformer and Pipeline.
+- Stage 7: Splits data (80% train / 20% test, random_state=42) BEFORE fitting
+  preprocessing, fits only on X_train, transforms X_train and X_test, runs
+  programmatic validation, and saves the fitted preprocessor to models/.
 """
 
 from pathlib import Path
+import joblib
+import numpy as np
 import pandas as pd
+from scipy import sparse
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
+from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FEATURED_DATA_PATH = PROJECT_ROOT / "data" / "processed" / "ames_housing_featured.csv"
+PREPROCESSOR_PATH = PROJECT_ROOT / "models" / "preprocessor.joblib"
 
 TARGET_COLUMN = "SalePrice"
 IDENTIFIER_COLUMNS = ["Order", "PID"]
+TEST_SIZE = 0.20
+RANDOM_STATE = 42
 
 # Categorical features where a missing value means the house lacks that feature
 CATEGORICAL_NONE_FEATURES = [
@@ -183,8 +193,97 @@ def build_preprocessing_pipeline(X: pd.DataFrame) -> Pipeline:
     return Pipeline(steps=[("preprocessor", preprocessor)])
 
 
+def _count_missing_values(matrix) -> int:
+    """Count NaN values in either a sparse matrix or a dense numpy array."""
+    if sparse.issparse(matrix):
+        return int(np.isnan(matrix.data).sum())
+    return int(np.isnan(matrix).sum())
+
+
+def validate_prepared_data(
+    X_train_processed,
+    X_test_processed,
+    y_train: pd.Series,
+    y_test: pd.Series,
+    pipeline: Pipeline,
+) -> None:
+    """Run programmatic checks on the preprocessed train/test outputs."""
+    if X_train_processed.shape[1] != X_test_processed.shape[1]:
+        raise AssertionError(
+            f"Feature dimension mismatch: train={X_train_processed.shape[1]}, "
+            f"test={X_test_processed.shape[1]}"
+        )
+
+    if X_train_processed.shape[0] != len(y_train):
+        raise AssertionError("X_train and y_train row counts do not match.")
+    if X_test_processed.shape[0] != len(y_test):
+        raise AssertionError("X_test and y_test row counts do not match.")
+
+    train_missing = _count_missing_values(X_train_processed)
+    test_missing = _count_missing_values(X_test_processed)
+    if train_missing > 0 or test_missing > 0:
+        raise AssertionError(
+            f"Missing values remain after preprocessing: "
+            f"train={train_missing}, test={test_missing}"
+        )
+
+    feature_names = pipeline.named_steps["preprocessor"].get_feature_names_out()
+    if len(feature_names) != X_train_processed.shape[1]:
+        raise AssertionError("Feature name count does not match transformed columns.")
+
+    for forbidden in [TARGET_COLUMN, *IDENTIFIER_COLUMNS]:
+        if any(forbidden in name for name in feature_names):
+            raise AssertionError(
+                f"Forbidden column '{forbidden}' found in transformed feature names."
+            )
+
+
+def prepare_train_test_data(
+    data_path: Path = FEATURED_DATA_PATH,
+    test_size: float = TEST_SIZE,
+    random_state: int = RANDOM_STATE,
+    save_preprocessor: bool = True,
+) -> dict:
+    """
+    Load featured data, split into train/test, fit preprocessor on X_train only,
+    transform X_train and X_test, and validate outputs.
+    """
+    df = load_featured_dataset(data_path)
+    X, y = separate_features_and_target(df)
+
+    # Split BEFORE fitting any preprocessing to prevent data leakage
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=test_size, random_state=random_state
+    )
+
+    pipeline = build_preprocessing_pipeline(X_train)
+
+    # Fit ONLY on training predictors, then transform both train and test
+    X_train_processed = pipeline.fit_transform(X_train)
+    X_test_processed = pipeline.transform(X_test)
+
+    validate_prepared_data(
+        X_train_processed, X_test_processed, y_train, y_test, pipeline
+    )
+
+    if save_preprocessor:
+        PREPROCESSOR_PATH.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(pipeline, PREPROCESSOR_PATH)
+
+    return {
+        "X_train": X_train,
+        "X_test": X_test,
+        "X_train_processed": X_train_processed,
+        "X_test_processed": X_test_processed,
+        "y_train": y_train,
+        "y_test": y_test,
+        "pipeline": pipeline,
+        "col_groups": identify_column_groups(X),
+    }
+
+
 def main() -> None:
-    """Validate Stages 3-6 (separation, missing values, encoding, pipeline)."""
+    """Execute full Stages 3-7 data preparation and print validation summary."""
     df = load_featured_dataset()
     print(f"Loaded featured dataset: {df.shape[0]} rows, {df.shape[1]} columns")
 
@@ -202,11 +301,27 @@ def main() -> None:
 
     investigate_missing_values(X)
 
-    pipeline = build_preprocessing_pipeline(X)
-    print("\n========== STAGES 5 & 6: PREPROCESSING PIPELINE ==========")
-    print("Unfitted preprocessing pipeline constructed successfully:")
-    print(pipeline)
-    print("\nStages 3-6 validation passed (pipeline remains unfitted until Stage 7 split).")
+    result = prepare_train_test_data(save_preprocessor=True)
+    X_train_proc = result["X_train_processed"]
+    X_test_proc = result["X_test_processed"]
+    y_train = result["y_train"]
+    y_test = result["y_test"]
+    pipeline = result["pipeline"]
+
+    feature_names = pipeline.named_steps["preprocessor"].get_feature_names_out()
+
+    print("\n========== STAGE 7: TRAIN-TEST SPLIT & VALIDATION ==========")
+    print(f"Train-test split: test_size={TEST_SIZE}, random_state={RANDOM_STATE}")
+    print(f"Training records: {X_train_proc.shape[0]} ({X_train_proc.shape[0] / len(df) * 100:.1f}%)")
+    print(f"Testing records:  {X_test_proc.shape[0]} ({X_test_proc.shape[0] / len(df) * 100:.1f}%)")
+    print(f"X_train_processed shape: {X_train_proc.shape} (type: {type(X_train_proc).__name__})")
+    print(f"X_test_processed shape:  {X_test_proc.shape} (type: {type(X_test_proc).__name__})")
+    print(f"y_train shape: {y_train.shape} (unscaled)")
+    print(f"y_test shape:  {y_test.shape} (unscaled)")
+    print(f"Total encoded feature count: {len(feature_names)}")
+    print(f"Remaining missing values (train / test): {_count_missing_values(X_train_proc)} / {_count_missing_values(X_test_proc)}")
+    print(f"Saved reusable preprocessor to: {PREPROCESSOR_PATH}")
+    print("\nAll Stage 7 validations passed without data leakage.")
 
 
 if __name__ == "__main__":

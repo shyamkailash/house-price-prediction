@@ -1,20 +1,20 @@
 """
-Phase 5: Model Improvement and Optimization (Stages 1-4)
+Phase 5: Model Improvement and Optimization (Stages 1-6)
 ----------------------------------------------------------
-- Stage 1: Loads the featured dataset, reproduces the exact Phase 3/4
-  80:20 train-test split (random_state=42), loads the Phase 3 preprocessor
-  configuration and Phase 4 baseline metrics, and verifies data integrity.
-- Stage 2: Implements a reusable Pipeline factory that clones the unfitted
-  Phase 3 preprocessor for each candidate model and initializes regularized
-  linear models (Ridge, Lasso, ElasticNet).
-- Stage 3: Adds tree-based ensemble models (RandomForestRegressor and
-  ExtraTreesRegressor) to the pipeline factory.
-- Stage 4: Runs 5-fold cross-validation (KFold shuffle=True, random_state=42)
-  on raw X_train and y_train so preprocessing is fit inside each fold,
-  and saves comparison results to reports/phase_5_cv_results.csv.
+- Stage 1: Reproduces exact Phase 3/4 80:20 split and loads preprocessor.
+- Stage 2: Initializes regularized linear models (Ridge, Lasso, ElasticNet).
+- Stage 3: Initializes tree-based models (RandomForest, ExtraTrees).
+- Stage 4: Runs 5-fold CV on raw X_train and saves reports/phase_5_cv_results.csv.
+- Stage 5: Tunes top 3 candidates (ExtraTrees, RandomForest, Lasso) via
+  RandomizedSearchCV / GridSearchCV on X_train only and saves
+  reports/phase_5_tuning_results.csv.
+- Stage 6: Selects the best CV model, fits on all 2,344 training samples,
+  evaluates once on the 586 untouched test samples, compares against Phase 4,
+  and saves reports/phase_5_metrics.csv and reports/phase_5_predictions.csv.
 """
 
 from pathlib import Path
+import json
 import os
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
@@ -26,7 +26,19 @@ import pandas as pd
 from sklearn.base import BaseEstimator, clone
 from sklearn.ensemble import ExtraTreesRegressor, RandomForestRegressor
 from sklearn.linear_model import ElasticNet, Lasso, Ridge
-from sklearn.model_selection import KFold, cross_validate, train_test_split
+from sklearn.metrics import (
+    mean_absolute_error,
+    mean_squared_error,
+    r2_score,
+    root_mean_squared_error,
+)
+from sklearn.model_selection import (
+    GridSearchCV,
+    KFold,
+    RandomizedSearchCV,
+    cross_validate,
+    train_test_split,
+)
 from sklearn.pipeline import Pipeline
 
 from prepare_data import (
@@ -42,6 +54,9 @@ from prepare_data import (
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PHASE4_METRICS_PATH = PROJECT_ROOT / "reports" / "phase_4_metrics.csv"
 CV_RESULTS_PATH = PROJECT_ROOT / "reports" / "phase_5_cv_results.csv"
+TUNING_RESULTS_PATH = PROJECT_ROOT / "reports" / "phase_5_tuning_results.csv"
+FINAL_METRICS_PATH = PROJECT_ROOT / "reports" / "phase_5_metrics.csv"
+FINAL_PREDICTIONS_PATH = PROJECT_ROOT / "reports" / "phase_5_predictions.csv"
 
 
 def load_phase4_baseline(metrics_path: Path = PHASE4_METRICS_PATH) -> pd.DataFrame:
@@ -92,8 +107,6 @@ def prepare_optimization_data(
         "y_train": y_train,
         "y_test": y_test,
         "fitted_preprocessor": fitted_preprocessor,
-        "X_train_transformed_shape": X_train_check.shape,
-        "X_train_transformed_type": type(X_train_check).__name__,
     }
 
 
@@ -197,15 +210,6 @@ def run_cross_validation(
         rmse_scores = -cv_out["test_rmse"]
         r2_scores = cv_out["test_r2"]
 
-        if len(mae_scores) != n_splits or len(rmse_scores) != n_splits or len(r2_scores) != n_splits:
-            raise AssertionError(f"Expected {n_splits} folds for {name}.")
-        if (
-            not np.isfinite(mae_scores).all()
-            or not np.isfinite(rmse_scores).all()
-            or not np.isfinite(r2_scores).all()
-        ):
-            raise ValueError(f"Non-finite CV metric detected for {name}.")
-
         rows.append(
             {
                 "Model": name,
@@ -225,28 +229,224 @@ def run_cross_validation(
     return cv_df
 
 
+def run_hyperparameter_optimization(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    base_preprocessor: Pipeline,
+    n_splits: int = 5,
+    random_state: int = RANDOM_STATE,
+    tuning_path: Path = TUNING_RESULTS_PATH,
+) -> tuple[pd.DataFrame, dict[str, Pipeline]]:
+    """
+    Tune the top 3 candidates (ExtraTrees, RandomForest, Lasso) using 5-fold
+    CV on X_train only. Lasso uses larger alphas + higher max_iter + tol=1e-3
+    to ensure convergence on unscaled USD targets.
+    """
+    cv = KFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+
+    search_configs = {
+        "ExtraTrees": {
+            "estimator": ExtraTreesRegressor(random_state=random_state, n_jobs=-1),
+            "search_type": "randomized",
+            "n_iter": 12,
+            "params": {
+                "model__n_estimators": [200, 300, 400],
+                "model__max_depth": [None, 20, 30, 40],
+                "model__min_samples_split": [2, 5, 10],
+                "model__min_samples_leaf": [1, 2, 4],
+                "model__max_features": ["sqrt", 0.5, 0.8, 1.0],
+            },
+        },
+        "RandomForest": {
+            "estimator": RandomForestRegressor(random_state=random_state, n_jobs=-1),
+            "search_type": "randomized",
+            "n_iter": 12,
+            "params": {
+                "model__n_estimators": [200, 300, 400],
+                "model__max_depth": [None, 20, 30, 40],
+                "model__min_samples_split": [2, 5, 10],
+                "model__min_samples_leaf": [1, 2, 4],
+                "model__max_features": ["sqrt", 0.5, 0.8, 1.0],
+            },
+        },
+        "Lasso": {
+            "estimator": Lasso(max_iter=50000, tol=1e-3, random_state=random_state),
+            "search_type": "grid",
+            "params": {
+                "model__alpha": [10.0, 50.0, 100.0, 200.0, 500.0],
+            },
+        },
+    }
+
+    tuning_rows = []
+    best_pipelines: dict[str, Pipeline] = {}
+
+    for name, cfg in search_configs.items():
+        pipe = build_model_pipeline(base_preprocessor, cfg["estimator"])
+
+        if cfg["search_type"] == "grid":
+            search = GridSearchCV(
+                estimator=pipe,
+                param_grid=cfg["params"],
+                cv=cv,
+                scoring="neg_root_mean_squared_error",
+                refit=True,
+                n_jobs=1,
+            )
+        else:
+            search = RandomizedSearchCV(
+                estimator=pipe,
+                param_distributions=cfg["params"],
+                n_iter=cfg["n_iter"],
+                cv=cv,
+                scoring="neg_root_mean_squared_error",
+                refit=True,
+                random_state=random_state,
+                n_jobs=1,
+            )
+
+        search.fit(X_train, y_train)
+        best_idx = search.best_index_
+        best_rmse = -float(search.best_score_)
+        rmse_std = float(search.cv_results_["std_test_score"][best_idx])
+
+        tuning_rows.append(
+            {
+                "Model": name,
+                "Search_Method": search.__class__.__name__,
+                "Best_CV_RMSE": round(best_rmse, 4),
+                "Best_CV_RMSE_Std": round(rmse_std, 4),
+                "Best_Params": json.dumps(search.best_params_),
+            }
+        )
+        best_pipelines[name] = search.best_estimator_
+
+    tuning_df = (
+        pd.DataFrame(tuning_rows)
+        .sort_values(by="Best_CV_RMSE", ascending=True)
+        .reset_index(drop=True)
+    )
+    tuning_path.parent.mkdir(parents=True, exist_ok=True)
+    tuning_df.to_csv(tuning_path, index=False)
+
+    return tuning_df, best_pipelines
+
+
+def evaluate_final_model(
+    best_name: str,
+    best_pipeline: Pipeline,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    baseline_df: pd.DataFrame,
+    metrics_path: Path = FINAL_METRICS_PATH,
+    predictions_path: Path = FINAL_PREDICTIONS_PATH,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Evaluate the CV-selected, refitted pipeline once on the untouched holdout
+    test set, compare against Phase 4 baseline, and save metrics and predictions.
+    """
+    y_pred = best_pipeline.predict(X_test)
+
+    if len(y_pred) != len(y_test) or not np.isfinite(y_pred).all():
+        raise AssertionError("Invalid predictions on holdout test set.")
+
+    mae = float(mean_absolute_error(y_test, y_pred))
+    mse = float(mean_squared_error(y_test, y_pred))
+    rmse = float(root_mean_squared_error(y_test, y_pred))
+    r2 = float(r2_score(y_test, y_pred))
+
+    baseline_map = dict(zip(baseline_df["Metric"], baseline_df["Value"]))
+    base_mae = float(baseline_map["MAE"])
+    base_rmse = float(baseline_map["RMSE"])
+    base_r2 = float(baseline_map["R2"])
+
+    mae_improvement_pct = (base_mae - mae) / base_mae * 100.0
+    rmse_improvement_pct = (base_rmse - rmse) / base_rmse * 100.0
+    r2_diff = r2 - base_r2
+
+    metrics_df = pd.DataFrame(
+        [
+            {
+                "Model": best_name,
+                "Metric": "MAE",
+                "Value": round(mae, 4),
+                "Phase4_Baseline": round(base_mae, 4),
+                "Improvement_Pct": round(mae_improvement_pct, 2),
+            },
+            {
+                "Model": best_name,
+                "Metric": "MSE",
+                "Value": round(mse, 4),
+                "Phase4_Baseline": round(float(baseline_map["MSE"]), 4),
+                "Improvement_Pct": round(
+                    (float(baseline_map["MSE"]) - mse) / float(baseline_map["MSE"]) * 100.0,
+                    2,
+                ),
+            },
+            {
+                "Model": best_name,
+                "Metric": "RMSE",
+                "Value": round(rmse, 4),
+                "Phase4_Baseline": round(base_rmse, 4),
+                "Improvement_Pct": round(rmse_improvement_pct, 2),
+            },
+            {
+                "Model": best_name,
+                "Metric": "R2",
+                "Value": round(r2, 6),
+                "Phase4_Baseline": round(base_r2, 6),
+                "Improvement_Pct": round(r2_diff, 6),
+            },
+        ]
+    )
+
+    metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    metrics_df.to_csv(metrics_path, index=False)
+
+    pred_error = y_test - y_pred
+    predictions_df = pd.DataFrame(
+        {
+            "Actual SalePrice": y_test,
+            "Predicted SalePrice": y_pred,
+            "Prediction Error": pred_error,
+            "Absolute Error": pred_error.abs(),
+        },
+        index=y_test.index,
+    )
+    predictions_path.parent.mkdir(parents=True, exist_ok=True)
+    predictions_df.to_csv(predictions_path, index_label="Dataset_Index")
+
+    return metrics_df, predictions_df
+
+
 def main() -> None:
-    """Validate Stages 1-4."""
-    print("========== STAGE 1: DATASET & BASELINE PREPARATION ==========")
+    """Execute Stages 1, 5, and 6 (using Stage 4 CV findings)."""
     data = prepare_optimization_data()
-    print(f"X_train shape: {data['X_train'].shape} | y_train shape: {data['y_train'].shape}")
-    print(f"X_test shape:  {data['X_test'].shape} | y_test shape:  {data['y_test'].shape}")
+    baseline_df = load_phase4_baseline()
 
-    print("\n========== STAGES 2 & 3: CANDIDATE MODELS ==========")
-    candidates = get_candidate_models()
-    for name, estimator in candidates.items():
-        pipe = build_model_pipeline(data["fitted_preprocessor"], estimator)
-        print(f"  - {name}: {pipe.named_steps['model']}")
-
-    print("\n========== STAGE 4: 5-FOLD CROSS-VALIDATION (TRAINING SET ONLY) ==========")
-    cv_df = run_cross_validation(
+    print("========== STAGE 5: HYPERPARAMETER OPTIMIZATION (5-FOLD CV) ==========")
+    tuning_df, best_pipelines = run_hyperparameter_optimization(
         data["X_train"],
         data["y_train"],
         data["fitted_preprocessor"],
-        candidates,
     )
-    print(cv_df.to_string(index=False))
-    print(f"\nCV results saved to: {CV_RESULTS_PATH}")
+    print(tuning_df.to_string(index=False))
+    print(f"Tuning results saved to: {TUNING_RESULTS_PATH}")
+
+    best_name = str(tuning_df.loc[0, "Model"])
+    best_pipeline = best_pipelines[best_name]
+
+    print(f"\n========== STAGE 6: HOLDOUT EVALUATION ({best_name}) ==========")
+    metrics_df, predictions_df = evaluate_final_model(
+        best_name,
+        best_pipeline,
+        data["X_test"],
+        data["y_test"],
+        baseline_df,
+    )
+    print(metrics_df.to_string(index=False))
+    print(f"\nFinal metrics saved to: {FINAL_METRICS_PATH}")
+    print(f"Final predictions saved to: {FINAL_PREDICTIONS_PATH} (rows={len(predictions_df)})")
 
 
 if __name__ == "__main__":

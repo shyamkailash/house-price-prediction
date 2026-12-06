@@ -1,0 +1,4 @@
+Model,Search_Method,Best_CV_RMSE,Best_CV_RMSE_Std,Best_Params
+ExtraTrees,RandomizedSearchCV,25382.3925,5111.9639,"{""model__n_estimators"": 300, ""model__min_samples_split"": 2, ""model__min_samples_leaf"": 4, ""model__max_features"": 1.0, ""model__max_depth"": 40}"
+RandomForest,RandomizedSearchCV,25387.7289,5664.441,"{""model__n_estimators"": 200, ""model__min_samples_split"": 5, ""model__min_samples_leaf"": 1, ""model__max_features"": 0.5, ""model__max_depth"": null}"
+Lasso,GridSearchCV,27514.427,9660.2881,"{""model__alpha"": 10.0}"

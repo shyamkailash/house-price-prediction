@@ -1,0 +1,5 @@
+Metric,Value,Interpretation
+MAE,15652.7015,Lower is better (USD)
+MSE,819695882.7181,Lower is better (USD^2)
+RMSE,28630.3315,Lower is better (USD)
+R2,0.897762,Higher is better (max 1.0)

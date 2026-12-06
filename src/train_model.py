@@ -1,5 +1,5 @@
 """
-Phase 4: Linear Regression Model Training (Stages 1-4)
+Phase 4: Linear Regression Model Training (Stages 1-6)
 --------------------------------------------------------
 - Stage 1: Reuses the exact Phase 3 train-test split configuration
   (test_size=0.20, random_state=42) and loads the fitted Phase 3
@@ -11,14 +11,28 @@ Phase 4: Linear Regression Model Training (Stages 1-4)
   (X_train_processed, y_train) and verifies coefficients and intercept.
 - Stage 4: Generates predictions on X_test_processed, builds a comparison
   DataFrame preserving original test indices, and validates predictions.
+- Stage 5: Evaluates test performance using MAE, MSE, RMSE, and R^2 and saves
+  metrics to reports/phase_4_metrics.csv.
+- Stage 6: Generates Actual vs Predicted, Residual Distribution, and
+  Residuals vs Predicted plots in reports/figures/.
 """
 
 from pathlib import Path
 import joblib
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import seaborn as sns
 from scipy import sparse
 from sklearn.linear_model import LinearRegression
+from sklearn.metrics import (
+    mean_absolute_error,
+    mean_squared_error,
+    r2_score,
+    root_mean_squared_error,
+)
 from sklearn.model_selection import train_test_split
 from sklearn.utils.validation import check_is_fitted
 
@@ -34,6 +48,8 @@ from prepare_data import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+METRICS_PATH = PROJECT_ROOT / "reports" / "phase_4_metrics.csv"
+FIGURES_DIR = PROJECT_ROOT / "reports" / "figures"
 
 
 def load_saved_preprocessor(preprocessor_path: Path = PREPROCESSOR_PATH):
@@ -159,6 +175,101 @@ def generate_predictions(
     return y_pred, comparison_df
 
 
+def evaluate_model(
+    y_test: pd.Series,
+    y_pred: np.ndarray,
+    metrics_path: Path = METRICS_PATH,
+) -> pd.DataFrame:
+    """
+    Compute MAE, MSE, RMSE, and R^2 on test predictions and save to CSV.
+    """
+    mae = float(mean_absolute_error(y_test, y_pred))
+    mse = float(mean_squared_error(y_test, y_pred))
+    rmse = float(root_mean_squared_error(y_test, y_pred))
+    r2 = float(r2_score(y_test, y_pred))
+
+    metrics_df = pd.DataFrame(
+        [
+            {"Metric": "MAE", "Value": round(mae, 4), "Interpretation": "Lower is better (USD)"},
+            {"Metric": "MSE", "Value": round(mse, 4), "Interpretation": "Lower is better (USD^2)"},
+            {"Metric": "RMSE", "Value": round(rmse, 4), "Interpretation": "Lower is better (USD)"},
+            {"Metric": "R2", "Value": round(r2, 6), "Interpretation": "Higher is better (max 1.0)"},
+        ]
+    )
+
+    metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    metrics_df.to_csv(metrics_path, index=False)
+
+    return metrics_df
+
+
+def create_evaluation_plots(
+    comparison_df: pd.DataFrame,
+    figures_dir: Path = FIGURES_DIR,
+) -> list[Path]:
+    """
+    Generate and save Actual vs Predicted, Residual Distribution, and
+    Residuals vs Predicted plots in reports/figures/.
+    """
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    sns.set_theme(style="whitegrid")
+
+    actual = comparison_df["Actual SalePrice"]
+    predicted = comparison_df["Predicted SalePrice"]
+    residuals = comparison_df["Prediction Error"]
+
+    saved_paths: list[Path] = []
+
+    # 1. Actual vs Predicted Scatter Plot
+    fig, ax = plt.subplots(figsize=(8, 6))
+    ax.scatter(actual, predicted, alpha=0.6, edgecolors="k", linewidth=0.3, label="Test Observations")
+    min_val = min(actual.min(), predicted.min())
+    max_val = max(actual.max(), predicted.max())
+    ax.plot([min_val, max_val], [min_val, max_val], "r--", linewidth=2, label="Ideal Prediction (y = x)")
+    ax.set_title("Actual vs Predicted SalePrice (Test Set)", fontsize=13, fontweight="bold")
+    ax.set_xlabel("Actual SalePrice ($)")
+    ax.set_ylabel("Predicted SalePrice ($)")
+    ax.legend()
+    ax.grid(True, linestyle="--", alpha=0.5)
+    fig.tight_layout()
+    actual_vs_pred_path = figures_dir / "actual_vs_predicted.png"
+    fig.savefig(actual_vs_pred_path, dpi=300)
+    plt.close(fig)
+    saved_paths.append(actual_vs_pred_path)
+
+    # 2. Residual Distribution Plot
+    fig, ax = plt.subplots(figsize=(8, 6))
+    sns.histplot(residuals, bins=40, kde=True, ax=ax, color="steelblue", label="Residuals")
+    ax.axvline(0, color="red", linestyle="--", linewidth=2, label="Zero Residual (0)")
+    ax.set_title("Residual Distribution (Actual - Predicted SalePrice)", fontsize=13, fontweight="bold")
+    ax.set_xlabel("Residual ($)")
+    ax.set_ylabel("Frequency")
+    ax.legend()
+    ax.grid(True, linestyle="--", alpha=0.5)
+    fig.tight_layout()
+    residual_dist_path = figures_dir / "residual_distribution.png"
+    fig.savefig(residual_dist_path, dpi=300)
+    plt.close(fig)
+    saved_paths.append(residual_dist_path)
+
+    # 3. Residuals vs Predicted Plot
+    fig, ax = plt.subplots(figsize=(8, 6))
+    ax.scatter(predicted, residuals, alpha=0.6, edgecolors="k", linewidth=0.3, label="Residuals")
+    ax.axhline(0, color="red", linestyle="--", linewidth=2, label="Zero Residual Line (y = 0)")
+    ax.set_title("Residuals vs Predicted SalePrice (Test Set)", fontsize=13, fontweight="bold")
+    ax.set_xlabel("Predicted SalePrice ($)")
+    ax.set_ylabel("Residual (Actual - Predicted) ($)")
+    ax.legend()
+    ax.grid(True, linestyle="--", alpha=0.5)
+    fig.tight_layout()
+    residuals_vs_pred_path = figures_dir / "residuals_vs_predicted.png"
+    fig.savefig(residuals_vs_pred_path, dpi=300)
+    plt.close(fig)
+    saved_paths.append(residuals_vs_pred_path)
+
+    return saved_paths
+
+
 def _count_missing(matrix) -> int:
     """Count NaN values in a sparse or dense matrix."""
     if sparse.issparse(matrix):
@@ -167,7 +278,7 @@ def _count_missing(matrix) -> int:
 
 
 def main() -> None:
-    """Execute and validate Stages 1-4."""
+    """Execute and validate Stages 1-6."""
     print("========== STAGE 1: TRAINING & TESTING DATA PREPARATION ==========")
     data = prepare_phase4_data()
     X_train_proc = data["X_train_processed"]
@@ -182,27 +293,25 @@ def main() -> None:
         f"{_count_missing(X_train_proc)} / {_count_missing(X_test_proc)}"
     )
 
-    print("\n========== STAGE 2: LINEAR REGRESSION MODEL IMPLEMENTATION ==========")
+    print("\n========== STAGE 2 & 3: INITIALIZATION & MODEL TRAINING ==========")
     model = initialize_linear_regression()
-    print(f"Initialized model: {model}")
-
-    print("\n========== STAGE 3: MODEL TRAINING ==========")
     model = train_linear_regression(model, X_train_proc, y_train)
-    print("Model fitted successfully on training data only.")
-    print(f"Training samples:  {X_train_proc.shape[0]}")
-    print(f"Training features: {X_train_proc.shape[1]}")
+    print(f"Trained model: {model} on {X_train_proc.shape[0]} samples, {X_train_proc.shape[1]} features")
     print(f"Intercept: {model.intercept_:,.2f}")
-    print(
-        f"Coefficients shape: {model.coef_.shape} | "
-        f"min: {model.coef_.min():,.2f}, max: {model.coef_.max():,.2f}"
-    )
 
     print("\n========== STAGE 4: PREDICTION ==========")
     y_pred, comparison_df = generate_predictions(model, X_test_proc, y_test)
     print(f"Predictions count: {len(y_pred)} | Actual values count: {len(y_test)}")
-    print(f"Missing predictions: {int(np.isnan(y_pred).sum())} | All finite: {bool(np.isfinite(y_pred).all())}")
-    print("\nFirst 10 test predictions (preserving original dataset index):")
-    print(comparison_df.head(10).round(2).to_string())
+
+    print("\n========== STAGE 5: MODEL EVALUATION ==========")
+    metrics_df = evaluate_model(y_test, y_pred)
+    print(metrics_df.to_string(index=False))
+    print(f"Metrics saved to: {METRICS_PATH}")
+
+    print("\n========== STAGE 6: VISUALIZATION ==========")
+    saved_plots = create_evaluation_plots(comparison_df)
+    for plot_path in saved_plots:
+        print(f"Saved plot: {plot_path} (exists={plot_path.is_file()})")
 
 
 if __name__ == "__main__":

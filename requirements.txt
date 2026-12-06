@@ -1,0 +1,21 @@
+
+# Data manipulation
+pandas
+numpy
+
+# Data visualization
+matplotlib
+seaborn
+
+# Machine Learning
+scikit-learn
+
+# Model serialization
+joblib
+
+# Web application
+streamlit
+
+# Jupyter Notebook support
+jupyter
+ipykernel

@@ -1,5 +1,5 @@
 """
-Phase 4: Linear Regression Model Training (Stages 1-6)
+Phase 4: Linear Regression Model Training (Stages 1-7)
 --------------------------------------------------------
 - Stage 1: Reuses the exact Phase 3 train-test split configuration
   (test_size=0.20, random_state=42) and loads the fitted Phase 3
@@ -15,6 +15,9 @@ Phase 4: Linear Regression Model Training (Stages 1-6)
   metrics to reports/phase_4_metrics.csv.
 - Stage 6: Generates Actual vs Predicted, Residual Distribution, and
   Residuals vs Predicted plots in reports/figures/.
+- Stage 7: Saves the trained model to models/linear_regression_model.joblib,
+  reloads it without retraining, verifies predictions match via np.allclose(),
+  and saves comparison predictions to reports/predictions.csv.
 """
 
 from pathlib import Path
@@ -48,7 +51,9 @@ from prepare_data import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+MODEL_PATH = PROJECT_ROOT / "models" / "linear_regression_model.joblib"
 METRICS_PATH = PROJECT_ROOT / "reports" / "phase_4_metrics.csv"
+PREDICTIONS_PATH = PROJECT_ROOT / "reports" / "predictions.csv"
 FIGURES_DIR = PROJECT_ROOT / "reports" / "figures"
 
 
@@ -270,6 +275,44 @@ def create_evaluation_plots(
     return saved_paths
 
 
+def save_and_validate_model(
+    model: LinearRegression,
+    X_test_processed,
+    y_pred_original: np.ndarray,
+    comparison_df: pd.DataFrame,
+    model_path: Path = MODEL_PATH,
+    predictions_path: Path = PREDICTIONS_PATH,
+    preprocessor_path: Path = PREPROCESSOR_PATH,
+) -> float:
+    """
+    Save the trained model to disk, reload it without retraining, verify
+    predictions match via np.allclose(), and save comparison predictions CSV.
+    """
+    if model_path.resolve() == preprocessor_path.resolve():
+        raise ValueError("Model path must be separate from preprocessor path.")
+
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, model_path)
+
+    if not model_path.is_file() or not preprocessor_path.is_file():
+        raise FileNotFoundError("Both model and preprocessor files must exist on disk.")
+
+    # Reload model without retraining
+    reloaded_model = joblib.load(model_path)
+    check_is_fitted(reloaded_model, attributes=["coef_", "intercept_"])
+
+    y_pred_reloaded = reloaded_model.predict(X_test_processed)
+    if not np.allclose(y_pred_original, y_pred_reloaded, rtol=1e-9, atol=1e-9):
+        raise AssertionError("Reloaded model predictions do not match original predictions.")
+
+    max_diff = float(np.max(np.abs(y_pred_original - y_pred_reloaded)))
+
+    predictions_path.parent.mkdir(parents=True, exist_ok=True)
+    comparison_df.to_csv(predictions_path, index_label="Dataset_Index")
+
+    return max_diff
+
+
 def _count_missing(matrix) -> int:
     """Count NaN values in a sparse or dense matrix."""
     if sparse.issparse(matrix):
@@ -278,7 +321,7 @@ def _count_missing(matrix) -> int:
 
 
 def main() -> None:
-    """Execute and validate Stages 1-6."""
+    """Execute and validate Stages 1-7."""
     print("========== STAGE 1: TRAINING & TESTING DATA PREPARATION ==========")
     data = prepare_phase4_data()
     X_train_proc = data["X_train_processed"]
@@ -312,6 +355,15 @@ def main() -> None:
     saved_plots = create_evaluation_plots(comparison_df)
     for plot_path in saved_plots:
         print(f"Saved plot: {plot_path} (exists={plot_path.is_file()})")
+
+    print("\n========== STAGE 7: MODEL SAVING & RELOAD VALIDATION ==========")
+    max_diff = save_and_validate_model(model, X_test_proc, y_pred, comparison_df)
+    print(f"Saved model:        {MODEL_PATH} (exists={MODEL_PATH.is_file()})")
+    print(f"Saved preprocessor: {PREPROCESSOR_PATH} (exists={PREPROCESSOR_PATH.is_file()})")
+    print(f"Reloaded predictions match original (np.allclose): True (max diff={max_diff:.2e})")
+    print(f"Saved predictions CSV: {PREDICTIONS_PATH} (rows={len(comparison_df)})")
+    print("\nResidual summary (Actual - Predicted):")
+    print(comparison_df["Prediction Error"].describe().round(2).to_string())
 
 
 if __name__ == "__main__":

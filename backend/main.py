@@ -36,7 +36,7 @@ from prediction import (  # noqa: E402
     load_model_metadata,
     validate_model,
 )
-from schemas import (  # noqa: E402
+from backend.schemas import (  # noqa: E402
     EngineeredFeaturesSummary,
     HealthResponse,
     HousePredictionRequest,

@@ -72,20 +72,43 @@ export default function PropertyForm({ onSubmit, isLoading }) {
     if (!errors["Overall Cond"] && !(Number(values["Overall Cond"]) >= 1 && Number(values["Overall Cond"]) <= 10)) {
       errors["Overall Cond"] = "Condition rating must be 1 to 10.";
     }
-    if (!errors["Year Built"] && !(Number(values["Year Built"]) >= 1850 && Number(values["Year Built"]) <= 2030)) {
-      errors["Year Built"] = "Year Built must be between 1850 and 2030.";
+    if (!errors["Year Built"] && !(Number(values["Year Built"]) >= 1850 && Number(values["Year Built"]) <= 2010)) {
+      errors["Year Built"] = "Year Built must be between 1850 and 2010.";
     }
-    if (!errors["Year Remod/Add"] && !(Number(values["Year Remod/Add"]) >= 1850 && Number(values["Year Remod/Add"]) <= 2030)) {
-      errors["Year Remod/Add"] = "Remodel Year must be between 1850 and 2030.";
+    if (!errors["Year Remod/Add"] && !(Number(values["Year Remod/Add"]) >= 1850 && Number(values["Year Remod/Add"]) <= 2010)) {
+      errors["Year Remod/Add"] = "Remodel Year must be between 1850 and 2010.";
     }
-    if (!errors["Yr Sold"] && !(Number(values["Yr Sold"]) >= 2006 && Number(values["Yr Sold"]) <= 2030)) {
-      errors["Yr Sold"] = "Sale Year must be between 2006 and 2030.";
+    if (!errors["Yr Sold"] && !(Number(values["Yr Sold"]) >= 2006 && Number(values["Yr Sold"]) <= 2010)) {
+      errors["Yr Sold"] = "Sale Year must be within supported dataset range (2006–2010).";
+    }
+    if (!errors["Year Built"] && !errors["Year Remod/Add"] && Number(values["Year Built"]) > Number(values["Year Remod/Add"])) {
+      errors["Year Remod/Add"] = "Remodel Year cannot be earlier than Year Built.";
+    }
+    if (!errors["Year Remod/Add"] && !errors["Yr Sold"] && Number(values["Year Remod/Add"]) > Number(values["Yr Sold"])) {
+      errors["Year Remod/Add"] = "Remodel Year cannot be later than Year Sold.";
+    }
+    if (!errors["Year Built"] && !errors["Yr Sold"] && Number(values["Year Built"]) > Number(values["Yr Sold"])) {
+      errors["Year Built"] = "Year Built cannot be later than Year Sold.";
     }
     if (!errors["Garage Area"] && (Number(values["Garage Area"]) < 0 || Number(values["Garage Area"]) > 5000)) {
       errors["Garage Area"] = "Must be between 0 and 5,000 sq. ft.";
     }
     if (!errors["Garage Cars"] && (Number(values["Garage Cars"]) < 0 || Number(values["Garage Cars"]) > 10)) {
       errors["Garage Cars"] = "Must be between 0 and 10.";
+    }
+    if (!errors["Garage Area"] && !errors["Garage Cars"]) {
+      const gArea = Number(values["Garage Area"]);
+      const gCars = Number(values["Garage Cars"]);
+      if ((gArea === 0 && gCars > 0) || (gArea > 0 && gCars === 0)) {
+        errors["Garage Area"] = "Garage Area and Garage Cars must both be 0 or both be > 0.";
+        errors["Garage Cars"] = "Garage Area and Garage Cars must both be 0 or both be > 0.";
+      }
+      if (values["Garage Type"] === "None" && (gArea > 0 || gCars > 0)) {
+        errors["Garage Type"] = "Garage Type cannot be 'None' when Garage Area or Cars > 0.";
+      }
+    }
+    if (values["Bedroom AbvGr"] !== "" && Number(values["Bedroom AbvGr"]) < 0) {
+      errors["Bedroom AbvGr"] = "Bedrooms cannot be negative.";
     }
     const countFields = ["Full Bath", "Half Bath", "Bsmt Full Bath", "Bsmt Half Bath"];
     for (const f of countFields) {
@@ -273,6 +296,7 @@ export default function PropertyForm({ onSubmit, isLoading }) {
               value={formValues["Bedroom AbvGr"]}
               onChange={(e) => handleChange("Bedroom AbvGr", e.target.value)}
             />
+            {validationErrors["Bedroom AbvGr"] && <span className="field-error">{validationErrors["Bedroom AbvGr"]}</span>}
           </div>
 
           <div className="form-field">
@@ -416,13 +440,13 @@ export default function PropertyForm({ onSubmit, isLoading }) {
 
           <div className="form-field">
             <label htmlFor="Yr Sold">
-              Year Sold <span className="required-star">*</span>
+              Year Sold (2006–2010) <span className="required-star">*</span>
             </label>
             <input
               id="Yr Sold"
               type="number"
               min="2006"
-              max="2030"
+              max="2010"
               value={formValues["Yr Sold"]}
               onChange={(e) => handleChange("Yr Sold", e.target.value)}
             />
@@ -495,6 +519,7 @@ export default function PropertyForm({ onSubmit, isLoading }) {
                 <option key={opt} value={opt}>{opt}</option>
               ))}
             </select>
+            {validationErrors["Garage Type"] && <span className="field-error">{validationErrors["Garage Type"]}</span>}
           </div>
 
           <div className="form-field">

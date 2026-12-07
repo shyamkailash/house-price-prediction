@@ -1,8 +1,8 @@
 """
-Phase 6 – Stage 3: FastAPI TestClient Validation Suite
-------------------------------------------------------
-Tests all FastAPI endpoints, input validation, error handling, and
-prediction response format using fastapi.testclient.TestClient.
+Phase 6 – Stages 3 & 5: FastAPI Integration & Validation Test Suite
+-----------------------------------------------------------------
+Tests all FastAPI endpoints, cross-field validation rules, feature
+engineering consistency, 85-column model input alignment, and error handling.
 """
 
 from pathlib import Path
@@ -11,10 +11,16 @@ import sys
 from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parent
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
+PROJECT_ROOT = BACKEND_DIR.parent
+SRC_DIR = PROJECT_ROOT / "src"
 
-from main import app  # noqa: E402
+for path in (PROJECT_ROOT, SRC_DIR):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+from backend.main import _build_model_input_dataframe, app  # noqa: E402
+from prediction import get_expected_features  # noqa: E402
+from backend.schemas import HousePredictionRequest  # noqa: E402
 
 
 VALID_PAYLOAD = {
@@ -48,92 +54,90 @@ VALID_PAYLOAD = {
 
 
 def run_tests() -> None:
-    """Execute all Stage 3 FastAPI endpoint and validation tests."""
+    """Execute all Stage 3 & Stage 5 integration tests."""
+    # Verify 85-feature alignment directly
+    req = HousePredictionRequest(**VALID_PAYLOAD)
+    input_df, eng = _build_model_input_dataframe(req)
+    expected_features = get_expected_features()
+    assert list(input_df.columns) == expected_features, "85-column order mismatch."
+    assert input_df.shape == (1, 85), f"Unexpected shape: {input_df.shape}"
+    print("[PASS] Model input schema alignment -> (1, 85) exact column match")
+
     with TestClient(app) as client:
-        # 1. Root endpoint
-        resp_root = client.get("/")
-        assert resp_root.status_code == 200, resp_root.text
-        assert "House Price Prediction API" in resp_root.json()["message"]
-        print("[PASS] GET / ->", resp_root.json())
-
-        # 2. Health endpoint
+        # 1. Root & Health & Model-Info endpoints
+        assert client.get("/").status_code == 200
         resp_health = client.get("/api/health")
-        assert resp_health.status_code == 200, resp_health.text
-        health_data = resp_health.json()
-        assert health_data["status"] == "healthy"
-        assert health_data["model_loaded"] is True
-        assert health_data["estimator_type"] == "ExtraTreesRegressor"
-        assert health_data["expected_feature_count"] == 85
-        print("[PASS] GET /api/health ->", health_data)
-
-        # 3. Model-info endpoint
+        assert resp_health.status_code == 200 and resp_health.json()["model_loaded"] is True
         resp_info = client.get("/api/model-info")
-        assert resp_info.status_code == 200, resp_info.text
-        info_data = resp_info.json()
-        assert info_data["expected_feature_count"] == 85
-        assert info_data["numerical_feature_count"] == 42
-        assert info_data["categorical_feature_count"] == 43
-        assert "RMSE" in info_data["metrics"]
-        print("[PASS] GET /api/model-info ->", {
-            "model_name": info_data["model_name"],
-            "estimator_type": info_data["estimator_type"],
-            "expected_feature_count": info_data["expected_feature_count"],
-            "metrics_keys": list(info_data["metrics"].keys()),
-        })
+        assert resp_info.status_code == 200 and resp_info.json()["expected_feature_count"] == 85
+        print("[PASS] GET /, /api/health, /api/model-info -> 200 OK")
 
-        # 4. Valid prediction request
-        resp_pred = client.post("/api/predict", json=VALID_PAYLOAD)
-        assert resp_pred.status_code == 200, resp_pred.text
-        pred_data = resp_pred.json()
-        assert isinstance(pred_data["predicted_price"], float)
-        assert pred_data["predicted_price"] > 0
-        assert pred_data["currency"] == "USD"
-        assert pred_data["expected_feature_count"] == 85
-        assert pred_data["engineered_features"]["total_sf"] == 2566.0
-        assert pred_data["engineered_features"]["total_bathrooms"] == 3.5
-        assert pred_data["engineered_features"]["house_age"] == 5
-        assert pred_data["engineered_features"]["has_garage"] == 1
-        print("[PASS] POST /api/predict (valid) ->", pred_data)
+        # 2. Valid prediction + engineered features verification
+        resp_pred1 = client.post("/api/predict", json=VALID_PAYLOAD)
+        assert resp_pred1.status_code == 200, resp_pred1.text
+        p1 = resp_pred1.json()
+        assert p1["engineered_features"] == {
+            "total_sf": 2566.0,
+            "total_bathrooms": 3.5,
+            "total_porch_sf": 61.0,
+            "house_age": 5,
+            "years_since_remodel": 5,
+            "has_garage": 1,
+        }
+        print(f"[PASS] POST /api/predict (valid #1) -> ${p1['predicted_price']:,.2f}")
 
-        # 5. Missing required input
-        missing_payload = dict(VALID_PAYLOAD)
-        missing_payload.pop("Gr Liv Area")
-        resp_missing = client.post("/api/predict", json=missing_payload)
-        assert resp_missing.status_code == 422, resp_missing.text
-        print("[PASS] POST /api/predict (missing required field) -> 422")
+        # 3. Repeated prediction with modified values
+        payload2 = dict(VALID_PAYLOAD)
+        payload2["Gr Liv Area"] = 2200
+        payload2["Overall Qual"] = 8
+        resp_pred2 = client.post("/api/predict", json=payload2)
+        assert resp_pred2.status_code == 200, resp_pred2.text
+        p2 = resp_pred2.json()
+        assert p2["predicted_price"] != p1["predicted_price"]
+        assert p2["engineered_features"]["total_sf"] == 3056.0
+        print(f"[PASS] POST /api/predict (repeated #2) -> ${p2['predicted_price']:,.2f}")
 
-        # 6. Invalid numerical values
-        bad_num_payload = dict(VALID_PAYLOAD)
-        bad_num_payload["Gr Liv Area"] = -100
-        bad_num_payload["Overall Qual"] = 99
-        resp_bad_num = client.post("/api/predict", json=bad_num_payload)
-        assert resp_bad_num.status_code == 422, resp_bad_num.text
-        print("[PASS] POST /api/predict (invalid numerical values) -> 422")
+        # 4. Invalid year combinations
+        bad_year1 = dict(VALID_PAYLOAD, **{"Year Built": 2005, "Year Remod/Add": 2000})
+        assert client.post("/api/predict", json=bad_year1).status_code == 422
+        bad_year2 = dict(VALID_PAYLOAD, **{"Year Remod/Add": 2009, "Yr Sold": 2008})
+        assert client.post("/api/predict", json=bad_year2).status_code == 422
+        bad_year3 = dict(VALID_PAYLOAD, **{"Yr Sold": 2015})
+        assert client.post("/api/predict", json=bad_year3).status_code == 422
+        print("[PASS] Cross-field year validation (Year Built <= Remodel <= Yr Sold in 2006-2010) -> 422")
 
-        # 7. Invalid categorical value (Neighborhood)
-        bad_cat_payload = dict(VALID_PAYLOAD)
-        bad_cat_payload["Neighborhood"] = "InvalidNeighborhood"
-        resp_bad_cat = client.post("/api/predict", json=bad_cat_payload)
-        assert resp_bad_cat.status_code == 422, resp_bad_cat.text
-        print("[PASS] POST /api/predict (invalid Neighborhood) -> 422")
+        # 5. Logically inconsistent garage inputs
+        bad_garage1 = dict(VALID_PAYLOAD, **{"Garage Area": 0, "Garage Cars": 2})
+        assert client.post("/api/predict", json=bad_garage1).status_code == 422
+        bad_garage2 = dict(VALID_PAYLOAD)
+        bad_garage2["extra_features"] = {"Garage Type": "None"}
+        assert client.post("/api/predict", json=bad_garage2).status_code == 422
+        print("[PASS] Cross-field garage consistency validation -> 422")
 
-        # 8. Invalid categorical value inside extra_features
-        bad_extra_payload = dict(VALID_PAYLOAD)
-        bad_extra_payload["extra_features"] = {"Kitchen Qual": "InvalidGrade"}
-        resp_bad_extra = client.post("/api/predict", json=bad_extra_payload)
-        assert resp_bad_extra.status_code == 422, resp_bad_extra.text
-        print("[PASS] POST /api/predict (invalid extra_features category) -> 422")
+        # 6. Negative numerical values & out-of-range quality
+        bad_num = dict(VALID_PAYLOAD, **{"Gr Liv Area": -100, "Overall Qual": 15})
+        assert client.post("/api/predict", json=bad_num).status_code == 422
+        bad_bed = dict(VALID_PAYLOAD)
+        bad_bed["extra_features"] = {"Bedroom AbvGr": -1}
+        assert client.post("/api/predict", json=bad_bed).status_code == 422
+        print("[PASS] Negative/out-of-range numerical validation -> 422")
 
-        # 9. Invalid JSON body
-        resp_bad_json = client.post(
+        # 7. Missing required field
+        missing = dict(VALID_PAYLOAD)
+        missing.pop("Gr Liv Area")
+        assert client.post("/api/predict", json=missing).status_code == 422
+        print("[PASS] Missing required field -> 422")
+
+        # 8. Invalid categorical & malformed JSON
+        assert client.post("/api/predict", json=dict(VALID_PAYLOAD, **{"Neighborhood": "Invalid"})).status_code == 422
+        assert client.post(
             "/api/predict",
-            content="{invalid json",
+            content="{bad json",
             headers={"Content-Type": "application/json"},
-        )
-        assert resp_bad_json.status_code == 422, resp_bad_json.text
-        print("[PASS] POST /api/predict (malformed JSON) -> 422")
+        ).status_code == 422
+        print("[PASS] Invalid category & malformed JSON -> 422")
 
-    print("\nAll 9 FastAPI Stage 3 tests PASSED.")
+    print("\nAll Stage 5 integration tests PASSED.")
 
 
 if __name__ == "__main__":

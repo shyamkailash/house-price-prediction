@@ -102,8 +102,8 @@ def _compute_engineered_features(payload: HousePredictionRequest) -> dict[str, f
         + payload.three_ssn_porch
         + payload.screen_porch
     )
-    house_age = max(0, int(payload.yr_sold - payload.year_built))
-    years_since_remodel = max(0, int(payload.yr_sold - payload.year_remod_add))
+    house_age = int(payload.yr_sold - payload.year_built)
+    years_since_remodel = int(payload.yr_sold - payload.year_remod_add)
     has_garage = 1 if payload.garage_area > 0 else 0
 
     return {

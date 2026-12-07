@@ -15,7 +15,7 @@ Design Choice (Engineered Features):
 """
 
 from typing import Any
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class HousePredictionRequest(BaseModel):
@@ -41,9 +41,9 @@ class HousePredictionRequest(BaseModel):
     overall_cond: int = Field(..., alias="Overall Cond", ge=1, le=10, description="Overall condition rating (1-10)")
 
     # Construction & sale years
-    year_built: int = Field(..., alias="Year Built", ge=1850, le=2030, description="Original construction year")
-    year_remod_add: int = Field(..., alias="Year Remod/Add", ge=1850, le=2030, description="Remodel/addition year")
-    yr_sold: int = Field(..., alias="Yr Sold", ge=2006, le=2030, description="Year sold")
+    year_built: int = Field(..., alias="Year Built", ge=1850, le=2010, description="Original construction year")
+    year_remod_add: int = Field(..., alias="Year Remod/Add", ge=1850, le=2010, description="Remodel/addition year")
+    yr_sold: int = Field(..., alias="Yr Sold", ge=2006, le=2010, description="Year sold (supported dataset range: 2006-2010)")
 
     # Garage
     garage_area: float = Field(..., alias="Garage Area", ge=0, le=5000, description="Garage area (sq ft)")
@@ -61,6 +61,36 @@ class HousePredictionRequest(BaseModel):
         default_factory=dict,
         description="Optional additional raw Ames columns (e.g., 'Kitchen Qual', 'Central Air', '1st Flr SF')",
     )
+
+    @model_validator(mode="after")
+    def validate_cross_field_rules(self) -> "HousePredictionRequest":
+        """Reject logically inconsistent year and garage combinations."""
+        if self.year_built > self.year_remod_add:
+            raise ValueError("Year Built must be less than or equal to Year Remod/Add.")
+        if self.year_remod_add > self.yr_sold:
+            raise ValueError("Year Remod/Add must be less than or equal to Yr Sold.")
+        if self.year_built > self.yr_sold:
+            raise ValueError("Year Built must be less than or equal to Yr Sold.")
+
+        if (self.garage_area == 0 and self.garage_cars > 0) or (
+            self.garage_area > 0 and self.garage_cars == 0
+        ):
+            raise ValueError(
+                "Garage Area and Garage Cars must both be 0 or both be greater than 0."
+            )
+
+        garage_type = self.extra_features.get("Garage Type")
+        if garage_type == "None" and (self.garage_area > 0 or self.garage_cars > 0):
+            raise ValueError(
+                "Garage Type cannot be 'None' when Garage Area or Garage Cars is greater than 0."
+            )
+
+        bedrooms = self.extra_features.get("Bedroom AbvGr")
+        if bedrooms is not None and not isinstance(bedrooms, bool) and isinstance(bedrooms, (int, float)):
+            if bedrooms < 0:
+                raise ValueError("Bedroom AbvGr cannot be negative.")
+
+        return self
 
 
 class EngineeredFeaturesSummary(BaseModel):

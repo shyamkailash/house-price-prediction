@@ -1,0 +1,35 @@
+{
+    "model_name": "ExtraTrees",
+    "best_parameters": {
+        "bootstrap": false,
+        "ccp_alpha": 0.0,
+        "criterion": "squared_error",
+        "max_depth": 20,
+        "max_features": 0.8,
+        "max_leaf_nodes": null,
+        "max_samples": null,
+        "min_impurity_decrease": 0.0,
+        "min_samples_leaf": 4,
+        "min_samples_split": 2,
+        "min_weight_fraction_leaf": 0.0,
+        "monotonic_cst": null,
+        "n_estimators": 100,
+        "n_jobs": -1,
+        "oob_score": false,
+        "random_state": 42,
+        "verbose": 0,
+        "warm_start": false
+    },
+    "training_rows": 2344,
+    "raw_feature_count": 85,
+    "test_size": 0.2,
+    "random_state": 42,
+    "cross_validation": "5-fold KFold, shuffle=True",
+    "metrics": {
+        "MAE": 15613.12976724916,
+        "MSE": 741019753.5857466,
+        "RMSE": 27221.678008266623,
+        "R2": 0.9075752636627085
+    },
+    "model_file": "models\\best_house_price_model.joblib"
+}

@@ -13,8 +13,10 @@ export default function LandingPage({ onStartPrediction, modelInfo }) {
         <h1>House Price Prediction System</h1>
         <p className="hero-subtitle">
           Estimate residential property values instantly using an optimized{" "}
-          <strong>ExtraTreesRegressor</strong> machine learning pipeline trained on 2,344
-          verified Ames Housing records across 85 engineered and raw property features.
+          <strong>ExtraTreesRegressor</strong> machine learning pipeline trained on{" "}
+          <strong>2,344</strong> training records (80% split) from the{" "}
+          <strong>2,930-record</strong> Ames Housing dataset across{" "}
+          <strong>85</strong> engineered and raw property features.
         </p>
 
         <div className="hero-actions">
@@ -30,12 +32,14 @@ export default function LandingPage({ onStartPrediction, modelInfo }) {
             <strong className="stat-value">{modelInfo?.estimator_type || "ExtraTreesRegressor"}</strong>
           </div>
           <div className="stat-box">
-            <span className="stat-label">Explained Variance (R²)</span>
+            <span className="stat-label">R² Score</span>
             <strong className="stat-value">{r2Score}</strong>
           </div>
           <div className="stat-box">
-            <span className="stat-label">Holdout RMSE</span>
-            <strong className="stat-value">{rmseUsd}</strong>
+            <span className="stat-label">Dataset / Training Rows</span>
+            <strong className="stat-value">
+              2,930 Total / {modelInfo?.training_rows?.toLocaleString("en-US") || "2,344"} Train
+            </strong>
           </div>
           <div className="stat-box">
             <span className="stat-label">Input Features</span>
@@ -56,10 +60,11 @@ export default function LandingPage({ onStartPrediction, modelInfo }) {
 
         <article className="card feature-card">
           <BarChart3 size={24} className="accent-icon" />
-          <h3>Cross-Validated Accuracy</h3>
+          <h3>5-Fold Cross-Validation</h3>
           <p>
-            Selected via 5-fold cross-validation over regularized linear and ensemble models,
-            preserving zero data leakage through an integrated Scikit-learn pipeline.
+            Selected via 5-fold cross-validation over regularized linear and ensemble models
+            (holdout RMSE: {rmseUsd}), preserving zero data leakage through an integrated
+            Scikit-learn pipeline.
           </p>
         </article>
 

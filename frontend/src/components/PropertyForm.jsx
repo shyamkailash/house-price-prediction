@@ -28,43 +28,74 @@ export default function PropertyForm({ onSubmit, isLoading }) {
 
   function validateInputs(values) {
     const errors = {};
+    const requiredNumericFields = [
+      "Gr Liv Area",
+      "Total Bsmt SF",
+      "Lot Area",
+      "Overall Qual",
+      "Overall Cond",
+      "Year Built",
+      "Year Remod/Add",
+      "Yr Sold",
+      "Garage Cars",
+      "Garage Area",
+      "Full Bath",
+      "Half Bath",
+      "Bsmt Full Bath",
+      "Bsmt Half Bath",
+      "Open Porch SF",
+      "Enclosed Porch",
+      "3Ssn Porch",
+      "Screen Porch",
+    ];
+
+    for (const field of requiredNumericFields) {
+      const raw = values[field];
+      if (raw === "" || raw === null || raw === undefined || Number.isNaN(Number(raw))) {
+        errors[field] = "This required field cannot be empty.";
+      }
+    }
+
     if (!values.Neighborhood) errors.Neighborhood = "Neighborhood is required.";
-    if (!(Number(values["Gr Liv Area"]) > 0 && Number(values["Gr Liv Area"]) <= 20000)) {
+    if (!errors["Gr Liv Area"] && !(Number(values["Gr Liv Area"]) > 0 && Number(values["Gr Liv Area"]) <= 20000)) {
       errors["Gr Liv Area"] = "Must be between 1 and 20,000 sq. ft.";
     }
-    if (!(Number(values["Total Bsmt SF"]) >= 0 && Number(values["Total Bsmt SF"]) <= 20000)) {
+    if (!errors["Total Bsmt SF"] && !(Number(values["Total Bsmt SF"]) >= 0 && Number(values["Total Bsmt SF"]) <= 20000)) {
       errors["Total Bsmt SF"] = "Must be between 0 and 20,000 sq. ft.";
     }
-    if (!(Number(values["Lot Area"]) > 0 && Number(values["Lot Area"]) <= 500000)) {
+    if (!errors["Lot Area"] && !(Number(values["Lot Area"]) > 0 && Number(values["Lot Area"]) <= 500000)) {
       errors["Lot Area"] = "Must be between 1 and 500,000 sq. ft.";
     }
-    if (!(Number(values["Overall Qual"]) >= 1 && Number(values["Overall Qual"]) <= 10)) {
+    if (!errors["Overall Qual"] && !(Number(values["Overall Qual"]) >= 1 && Number(values["Overall Qual"]) <= 10)) {
       errors["Overall Qual"] = "Quality rating must be 1 to 10.";
     }
-    if (!(Number(values["Overall Cond"]) >= 1 && Number(values["Overall Cond"]) <= 10)) {
+    if (!errors["Overall Cond"] && !(Number(values["Overall Cond"]) >= 1 && Number(values["Overall Cond"]) <= 10)) {
       errors["Overall Cond"] = "Condition rating must be 1 to 10.";
     }
-    if (!(Number(values["Year Built"]) >= 1850 && Number(values["Year Built"]) <= 2030)) {
+    if (!errors["Year Built"] && !(Number(values["Year Built"]) >= 1850 && Number(values["Year Built"]) <= 2030)) {
       errors["Year Built"] = "Year Built must be between 1850 and 2030.";
     }
-    if (!(Number(values["Year Remod/Add"]) >= 1850 && Number(values["Year Remod/Add"]) <= 2030)) {
+    if (!errors["Year Remod/Add"] && !(Number(values["Year Remod/Add"]) >= 1850 && Number(values["Year Remod/Add"]) <= 2030)) {
       errors["Year Remod/Add"] = "Remodel Year must be between 1850 and 2030.";
     }
-    if (!(Number(values["Yr Sold"]) >= 2006 && Number(values["Yr Sold"]) <= 2030)) {
+    if (!errors["Yr Sold"] && !(Number(values["Yr Sold"]) >= 2006 && Number(values["Yr Sold"]) <= 2030)) {
       errors["Yr Sold"] = "Sale Year must be between 2006 and 2030.";
     }
-    if (Number(values["Garage Area"]) < 0 || Number(values["Garage Cars"]) < 0) {
-      errors["Garage Area"] = "Garage values cannot be negative.";
+    if (!errors["Garage Area"] && (Number(values["Garage Area"]) < 0 || Number(values["Garage Area"]) > 5000)) {
+      errors["Garage Area"] = "Must be between 0 and 5,000 sq. ft.";
+    }
+    if (!errors["Garage Cars"] && (Number(values["Garage Cars"]) < 0 || Number(values["Garage Cars"]) > 10)) {
+      errors["Garage Cars"] = "Must be between 0 and 10.";
     }
     const countFields = ["Full Bath", "Half Bath", "Bsmt Full Bath", "Bsmt Half Bath"];
     for (const f of countFields) {
-      if (Number(values[f]) < 0 || Number(values[f]) > 10) {
+      if (!errors[f] && (Number(values[f]) < 0 || Number(values[f]) > 10)) {
         errors[f] = "Must be between 0 and 10.";
       }
     }
     const porchFields = ["Open Porch SF", "Enclosed Porch", "3Ssn Porch", "Screen Porch"];
     for (const f of porchFields) {
-      if (Number(values[f]) < 0 || Number(values[f]) > 5000) {
+      if (!errors[f] && (Number(values[f]) < 0 || Number(values[f]) > 5000)) {
         errors[f] = "Must be between 0 and 5,000 sq. ft.";
       }
     }
@@ -478,6 +509,7 @@ export default function PropertyForm({ onSubmit, isLoading }) {
               value={formValues["Garage Cars"]}
               onChange={(e) => handleChange("Garage Cars", e.target.value)}
             />
+            {validationErrors["Garage Cars"] && <span className="field-error">{validationErrors["Garage Cars"]}</span>}
           </div>
 
           <div className="form-field">
@@ -507,6 +539,7 @@ export default function PropertyForm({ onSubmit, isLoading }) {
               value={formValues["Open Porch SF"]}
               onChange={(e) => handleChange("Open Porch SF", e.target.value)}
             />
+            {validationErrors["Open Porch SF"] && <span className="field-error">{validationErrors["Open Porch SF"]}</span>}
           </div>
 
           <div className="form-field">
@@ -521,6 +554,7 @@ export default function PropertyForm({ onSubmit, isLoading }) {
               value={formValues["Enclosed Porch"]}
               onChange={(e) => handleChange("Enclosed Porch", e.target.value)}
             />
+            {validationErrors["Enclosed Porch"] && <span className="field-error">{validationErrors["Enclosed Porch"]}</span>}
           </div>
 
           <div className="form-field">
@@ -535,6 +569,7 @@ export default function PropertyForm({ onSubmit, isLoading }) {
               value={formValues["3Ssn Porch"]}
               onChange={(e) => handleChange("3Ssn Porch", e.target.value)}
             />
+            {validationErrors["3Ssn Porch"] && <span className="field-error">{validationErrors["3Ssn Porch"]}</span>}
           </div>
 
           <div className="form-field">
@@ -549,6 +584,7 @@ export default function PropertyForm({ onSubmit, isLoading }) {
               value={formValues["Screen Porch"]}
               onChange={(e) => handleChange("Screen Porch", e.target.value)}
             />
+            {validationErrors["Screen Porch"] && <span className="field-error">{validationErrors["Screen Porch"]}</span>}
           </div>
         </div>
       </fieldset>

@@ -1,4 +1,4 @@
-import { AlertTriangle, IndianRupee, Loader2, Sparkles } from "lucide-react";
+import { AlertTriangle, DollarSign, Loader2, Sparkles } from "lucide-react";
 
 const USD_TO_INR_RATE = 83;
 
@@ -44,17 +44,17 @@ export default function PredictionResult({ result, submittedPayload, isLoading, 
   if (!result) {
     return (
       <aside className="card result-card placeholder-box">
-        <IndianRupee size={32} className="accent-icon" />
+        <DollarSign size={32} className="accent-icon" />
         <h3>Ready for Valuation</h3>
         <p className="muted-text">
-          Enter property details on the left and click <strong>Estimate House Price</strong> to generate a prediction.
+          Enter property details on the left and click <strong>Estimate House Price</strong> to generate a USD prediction.
         </p>
       </aside>
     );
   }
 
   const usdPrice = Number(result.predicted_price);
-  const inrPrice = usdPrice * USD_TO_INR_RATE;
+  const inrApprox = usdPrice * USD_TO_INR_RATE;
   const eng = result.engineered_features;
 
   return (
@@ -65,10 +65,11 @@ export default function PredictionResult({ result, submittedPayload, isLoading, 
       </div>
 
       <div className="price-display">
-        <span className="price-label">Estimated Property Value (INR)</span>
-        <div className="price-value">{formatINR(inrPrice)}</div>
+        <span className="price-label">Estimated Sale Price (USD)</span>
+        <div className="price-value">{formatUSD(usdPrice)}</div>
         <div className="price-subtext">
-          Raw Model Output: {formatUSD(usdPrice)} (converted at ₹{USD_TO_INR_RATE}/USD)
+          Approximate INR equivalent (illustrative 1 USD = ₹{USD_TO_INR_RATE}):{" "}
+          <strong>{formatINR(inrApprox)}</strong> — not an Indian market valuation.
         </div>
       </div>
 
